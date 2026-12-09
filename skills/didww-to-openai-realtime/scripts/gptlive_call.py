@@ -342,8 +342,12 @@ class Call:
         did = (ev.get("delegation") or {}).get("id")
         kind, content = handle_delegation(ev.get("delegation") or {}, self.transcript)
         self.n += 1
-        self.sb.send({"type": kind, "event_id": f"result_{self.n}_{int(time.time() * 1000)}",
-                      "delegation_id": did, "content": content})
+        try:
+            self.sb.send({"type": kind, "event_id": f"result_{self.n}_{int(time.time() * 1000)}",
+                          "delegation_id": did, "content": content})
+        except OSError as e:  # the sideband dropped while answering
+            log("sideband ended:", e)
+            raise SidebandEnded from e
         log(f"delegation {did}: answered with {kind}")
         return False
 
@@ -480,11 +484,13 @@ def main():
     log("attached to", sid)
 
     call = Call(sb, args.max_seconds)
-    call.run()
-    if not call.closed:
-        log("hanging up")
-        hang_up(sid)
-    sb.close()
+    try:
+        call.run()
+    finally:  # whatever went wrong, never leave the call running unattended
+        if not call.closed:
+            log("hanging up")
+            hang_up(sid)
+        sb.close()
     log("done; answered =", call.answered)
     return 0 if call.answered else 2
 

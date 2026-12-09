@@ -167,6 +167,20 @@ EVENTS[:] = [{"type": "transport.failed", "event_id": "f1", "error": {"message":
 code, out = run(*BASE)
 check("failure: logs DIDWW's SIP response, no hangup, no retry",
       "403 Forbidden" in out and [c["url"] for c in calls] == ["https://api.openai.com/v1/live/sessions"] and code == 2, (code, out))
+class DropOnSend(FakeSideband):
+    def send(self, ev): raise BrokenPipeError("connection dropped during send")
+mod.Sideband = DropOnSend
+EVENTS[:] = [{"type": "transport.answered", "event_id": "d1"}, {"type": "session.delegation.created", "event_id": "d2", "delegation": {"id": "item_X"}}]
+code, out = run(*BASE)
+check("sideband drops while answering a delegation: hangs up, no traceback",
+      [c["url"] for c in calls][-1:] == ["https://api.openai.com/v1/live/sessions/live_test1/hangup"] and code == 0 and "sideband ended" in out, (code, calls, out))
+class Crash(FakeSideband):
+    def recv(self, wait): raise RuntimeError("unexpected")
+mod.Sideband = Crash
+try: run(*BASE); crashed = False
+except RuntimeError: crashed = True
+check("unexpected error while attached: still hangs up before the error surfaces",
+      crashed and [c["url"] for c in calls][-1:] == ["https://api.openai.com/v1/live/sessions/live_test1/hangup"], calls)
 def no_attach(sid): raise ConnectionError("HTTP/1.1 404 Not Found")
 mod.Sideband = no_attach
 code, out = run(*BASE)
